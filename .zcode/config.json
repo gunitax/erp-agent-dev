@@ -1,0 +1,42 @@
+{
+  "mcp": {
+    "servers": {
+      "vanessa": {
+        "type": "http",
+        "url": "http://localhost:48100/mcp"
+      },
+      "bsl-platform": {
+        "type": "stdio",
+        "command": "node",
+        "args": [
+          "C:\\Users\\sax\\.agents\\vendor\\1c-agent-skills\\mcp\\bsl-platform\\start.mjs"
+        ],
+        "env": {
+          "ONEC_PLATFORM_PATH": "C:\\Program Files\\1cv8\\8.3.27.2074",
+          "JAVA_HOME": "C:\\Program Files\\Java\\jdk-18.0.2.1"
+        }
+      },
+      "onec-objects": {
+        "type": "stdio",
+        "command": "node",
+        "args": [
+          "C:\\Users\\sax\\.agents\\vendor\\1c-agent-skills\\mcp\\objects\\dist\\index.js"
+        ],
+        "env": {
+          "ONEC_HTTP_URL": "http://localhost/erp_we",
+          "ONEC_USER": "mcp"
+        }
+      },
+      "bsl-context": {
+        "type": "stdio",
+        "command": "C:\\Users\\sax\\.agents\\vendor\\bsl-context\\target\\release\\bsl-context-rs.exe",
+        "args": [
+          "--transport",
+          "stdio",
+          "--config",
+          "C:\\Users\\sax\\.agents\\vendor\\bsl-context\\configs\\config.toml"
+        ]
+      }
+    }
+  }
+}

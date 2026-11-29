@@ -1,0 +1,16 @@
+{
+  "profile": "full",
+  "postDocuments": true,
+  "counts": {
+    "organizations": 2,
+    "warehouses": 3,
+    "partners": 8,
+    "contracts": 8,
+    "nomenclature": 20,
+    "priceTypes": 2,
+    "purchaseReceipts": 10,
+    "salesOrders": 15,
+    "salesInvoices": 10
+  },
+  "period": { "from": "2026-09-01", "to": "2026-11-29" }
+}

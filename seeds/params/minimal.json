@@ -1,0 +1,13 @@
+{
+  "profile": "minimal",
+  "postDocuments": false,
+  "counts": {
+    "organizations": 2,
+    "warehouses": 3,
+    "partners": 8,
+    "contracts": 8,
+    "nomenclature": 20,
+    "priceTypes": 2
+  },
+  "period": { "from": "2026-01-01", "to": "2026-11-29" }
+}
