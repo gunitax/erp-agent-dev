@@ -1,42 +1,262 @@
-﻿# Сборка тестовой ИБ из выгрузки: ядро -> расширения -> применение к БД.
-# По умолчанию инкрементально на живой базе; -Clean — инструкция по пересозданию.
-# Использование: scripts\build.ps1 [-Clean] [-Strict]
+﻿# Сборка тестовой ИБ erp_test напрямую через ibcmd (без пакетного конфигуратора).
+#
+# Почему не DESIGNER: пакетный конфигуратор (1cv8.exe DESIGNER /S localhost:1551\erp_test)
+# против базы на автономном сервере работает «фантомом» — exit 0, лог /Out почти пуст,
+# конфигурация не грузится. Поэтому сборка переведена на ibcmd.exe, который работает
+# с файлом 1CD напрямую — и потому требует ОСТАНОВЛЕННЫЙ тестовый ibsrv (иначе
+# «Ошибка исключительной блокировки информационной базы»).
+#
+# Что делает скрипт:
+#   1) останавливает тестовый ibsrv (PID берётся из lock.pid каталога данных ibsrv);
+#   2) [-Clean] пересоздаёт пустую базу erp_test (CREATEINFOBASE);
+#   3) импортирует ядро из XML: ibcmd config import --db-path=... config;
+#   4) собирает .cfe расширений через одноразовую пустую файловую базу (XML-импорт
+#      расширений через ibcmd падает валидатором — грузим только бинарные .cfe) и
+#      загружает их: ibcmd config load --extension=<имя> --force <файл.cfe>;
+#   5) применяет всё к БД: ibcmd config apply --force (ядро) и apply --extension=...
+#      для расширений (самый долгий шаг — десятки минут на полную ERP);
+#   6) контролирует размер 1Cv8.1CD (полная ERP весит порядка сотен МБ);
+#   7) запускает тестовый ibsrv снова и ждёт освобождения/прослушивания порта.
+#
+# Использование: scripts\build.ps1 [-Clean] [-SkipCfe]
+#   -Clean   — пересоздать пустую базу erp_test (старый каталог базы удаляется целиком)
+#   -SkipCfe — не пересобирать .cfe, использовать готовые из build\
+#
+# ВАЖНО: пути и порт ниже — зеркало scripts\ibsrv-test.bat; менять синхронно.
 param(
     [switch]$Clean,
-    [switch]$Strict   # предупреждения обновления БД считать ошибками
+    [switch]$SkipCfe
 )
 
 . (Join-Path $PSScriptRoot "params.ps1")
 Assert-Env @("V8_BIN", "V8_CONF_USER")   # пароль может быть пустым
+$ErrorActionPreference = "Stop"
 
-if ($Clean) {
-    # Пересоздание ИБ на автономном сервере (8.3.22+):
-    # TODO(уточнить по вашей установке): остановить ibsrv, удалить каталог базы,
-    # запустить ibsrv заново (--dir <каталог>), после чего эта база пуста.
-    # Штатный CREATEINFOBASE для автономного сервера не требуется — базу создаёт ibsrv.
-    Write-Warning "-Clean: пересоздайте ИБ автономного сервера вручную и повторите сборку без -Clean."
-    return
+# === Зеркало scripts\ibsrv-test.bat ===
+$TestBaseDir  = "Q:\projects\vvp\temp_bases\erp_test"        # каталог файла базы 1Cv8.1CD
+$IbsrvDataDir = "Q:\projects\vvp\temp_bases\ibsrv-data-test" # каталог данных тестового ibsrv
+$IbsrvPort    = 1551                                         # кластерный порт тестового ibsrv
+$DbFile       = Join-Path $TestBaseDir "1Cv8.1CD"
+$BuildDir     = Join-Path $RepoRoot "build"
+$ArtifactsDir = Join-Path $RepoRoot "artifacts"
+$IbcmdExe     = Join-Path $V8Bin "ibcmd.exe"
+$OneCExe      = Join-Path $V8Bin "1cv8.exe"
+
+New-Item $ArtifactsDir -ItemType Directory -Force | Out-Null
+New-Item $BuildDir     -ItemType Directory -Force | Out-Null
+
+# Открыт ли TCP-порт (лёгкая проверка через TcpClient; Test-NetConnection слишком тяжёлый).
+function Test-Port {
+    param([string]$HostName = "localhost", [Parameter(Mandatory)][int]$Port)
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $connect = $client.ConnectAsync($HostName, $Port)
+        return ($connect.Wait(1000) -and $client.Connected)
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
 }
 
-# 1. Ядро. Путь БЕЗ зашитых кавычек: PS 5.1 передаёт их 1cv8 буквально.
-Invoke-Designer -Base test @(
-    "/LoadConfigFromFiles", "$RepoRoot\config"
-)
+# Остановить ТЕСТОВЫЙ ibsrv. PID берём из lock.pid каталога данных — ibsrv сам его пишет
+# и защищает им каталог. Убивать по образу ibsrv.exe НЕЛЬЗЯ: рабочий erp_we обслуживает
+# другой экземпляр ibsrv с тем же именем образа.
+function Stop-TestIbsrv {
+    $lockFile = Join-Path $IbsrvDataDir "lock.pid"
+    if (Test-Path $lockFile) {
+        $raw = Get-Content $lockFile -Raw -ErrorAction SilentlyContinue
+        $m = [regex]::Match("$raw", "\d+")
+        if (-not $m.Success) { throw "Не удалось прочитать PID из $lockFile (содержимое: '$raw')." }
+        $procId = [int]$m.Value
+        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if (-not $proc) {
+            Write-Log "Процесс PID $procId (lock.pid) уже не выполняется" "DarkGray"
+        } elseif ($proc.ProcessName -ne "ibsrv") {
+            throw "PID $procId из lock.pid — это процесс '$($proc.ProcessName)', а не ibsrv. Остановка отменена."
+        } else {
+            Write-Log "Останавливаю тестовый ibsrv (PID $procId)"
+            Stop-Process -Id $procId -Force
+        }
+    } else {
+        Write-Log "$lockFile не найден — тестовый ibsrv считается не запущенным" "DarkGray"
+    }
+    # Дождаться освобождения порта (до 30 сек)
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Test-Port -Port $IbsrvPort)) {
+            Write-Log "Порт $IbsrvPort свободен" "DarkGray"
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "Порт $IbsrvPort не освободился за 30 секунд — его держит посторонний процесс."
+}
 
-# 2. Расширения
-foreach ($dir in $Extensions.Keys) {
-    Invoke-Designer -Base test @(
-        "/LoadConfigFromFiles", (Join-Path $RepoRoot "ext\$dir"),
-        "-Extension", $Extensions[$dir]
+# Запустить тестовый ibsrv снова — через scripts\ibsrv-test.bat (ibsrv пишет lock.pid сам),
+# вывод сервера перехватываем в артефакты, чтобы видеть причину неудачного старта.
+function Start-TestIbsrv {
+    $bat    = Join-Path $PSScriptRoot "ibsrv-test.bat"
+    $outLog = Join-Path $ArtifactsDir "ibsrv-test.log"
+    $errLog = Join-Path $ArtifactsDir "ibsrv-test.err.log"
+    Write-Log "Запускаю тестовый ibsrv ($bat, лог: $outLog)"
+    $si = @{
+        FilePath               = "cmd.exe"
+        ArgumentList           = "/c", "`"$bat`""
+        WindowStyle            = "Hidden"
+        RedirectStandardOutput = $outLog
+        RedirectStandardError  = $errLog
+    }
+    Start-Process @si
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Port -Port $IbsrvPort) {
+            Write-Log "Тестовый ibsrv поднялся (порт $IbsrvPort)" "Green"
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    $tail = (Get-Content $outLog -Tail 15 -ErrorAction SilentlyContinue) -join " | "
+    throw "Тестовый ibsrv не открыл порт $IbsrvPort за 60 секунд. Хвост лога: $tail"
+}
+
+# Прогон ibcmd. Успех = код возврата 0 и отсутствие [ERROR] в выводе (маркер ASCII,
+# декодируется при любой кодовой странице; сам вывод сохраняется в артефакты как есть).
+function Invoke-Ibcmd {
+    param(
+        [Parameter(Mandatory)][string]$Label,
+        [Parameter(Mandatory)][string[]]$CmdArgs
     )
+    $log = Join-Path $ArtifactsDir ("ibcmd-{0}-{1}.log" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
+    $display = ($CmdArgs | ForEach-Object { $_ -replace "--password=.*", "--password=***" }) -join " "
+    Write-Log "ibcmd $display"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # stderr через 2>&1 в PS 5.1 при Stop роняет скрипт
+    try { $out = & $IbcmdExe @CmdArgs 2>&1 }
+    finally { $ErrorActionPreference = $prev }
+    $code = $LASTEXITCODE
+    $text = ($out | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+    }) -join "`r`n"
+    Set-Content -Path $log -Value $text -Encoding UTF8
+    if ($code -ne 0) { throw "ibcmd ($Label) завершился с кодом $code (лог: $log)" }
+    if ($text -match "\[ERROR\]") { throw "ibcmd ($Label) сообщил [ERROR] (лог: $log)" }
+    Write-Log "Готово (код 0, лог: $log)" "DarkGray"
 }
 
-# 3. Применение к базе данных
-$upd = @("/UpdateDBCfg")
-if ($Strict) { $upd += "-WarningsAsErrors" }
-Invoke-Designer -Base test $upd
+# Пакетный конфигуратор против ЛОКАЛЬНОЙ файловой базы (сборка .cfe).
+# Код возврата 1cv8 малоинформативен, /Out может быть пуст и при успехе, и при провале —
+# здесь ловим только слова об ошибке; финальный успех проверяется по факту (.cfe существует и не пуст).
+function Invoke-DesignerFile {
+    param(
+        [Parameter(Mandatory)][string]$FileBase,
+        [Parameter(Mandatory)][string[]]$Batch,
+        [Parameter(Mandatory)][string]$Label
+    )
+    $log = Join-Path $ArtifactsDir ("designer-{0}-{1}.log" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
+    Write-Log "DESIGNER /F $FileBase $($Batch -join ' ')"
+    & $OneCExe DESIGNER /F $FileBase /Out $log @Batch | Out-Null   # | Out-Null — дождаться завершения (GUI-процесс)
+    $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+    if ("$text" -match "(?i)ошибка|error") {
+        Write-Host "$text" -ForegroundColor Red
+        throw "Конфигуратор сообщил об ошибке (этап $Label, лог: $log)"
+    }
+}
 
-# TODO(проверить после первой сборки): состояние расширений после пакетной загрузки.
-# Перехваты форм не работают, если у расширения включён "Безопасный режим".
-# Проверяется в конфигураторе (свойства расширения) или прогоном smoke-фичи из features/.
+# Собрать build\<имя>.cfe из исходников ext\<каталог> через одноразовую пустую файловую базу.
+# Временная база удаляется и в конце, и при ошибке.
+function Build-Cfe {
+    param(
+        [Parameter(Mandatory)][string]$Dir,   # каталог ext\<Dir>
+        [Parameter(Mandatory)][string]$Name   # имя расширения в базе
+    )
+    $cfe = Join-Path $BuildDir "$Name.cfe"
+    $tmp = Join-Path $env:TEMP ("cfe-build-" + $Name)
+    Write-Log "Собираю $cfe из ext\$Dir (временная база: $tmp)"
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    try {
+        & $OneCExe CREATEINFOBASE "File=$tmp;" | Out-Null
+        if (-not (Test-Path (Join-Path $tmp "1Cv8.1CD"))) { throw "CREATEINFOBASE не создал временную базу $tmp" }
+        Invoke-DesignerFile -FileBase $tmp -Label "$Name-xml"    -Batch @("/LoadConfigFromFiles", (Join-Path $RepoRoot "config"))
+        Invoke-DesignerFile -FileBase $tmp -Label "$Name-create" -Batch @("/CreateExtension", "-Extension", $Name)
+        Invoke-DesignerFile -FileBase $tmp -Label "$Name-ext"    -Batch @("/LoadConfigFromFiles", (Join-Path $RepoRoot "ext\$Dir"), "-Extension", $Name)
+        Invoke-DesignerFile -FileBase $tmp -Label "$Name-dump"   -Batch @("/DumpCfg", $cfe, "-Extension", $Name)
+        if (-not (Test-Path $cfe)) { throw ".cfe не создан: $cfe" }
+        if ((Get-Item $cfe).Length -le 0) { throw ".cfe пустой: $cfe" }
+        Write-Log ("Готово: {0} ({1} МБ)" -f $cfe, [math]::Round((Get-Item $cfe).Length / 1MB, 1)) "Green"
+    } finally {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Лёгкая чистка каталога данных тестового ibsrv (проверенный рецепт): удаляем ТОЛЬКО
+# служебное состояние — session-data, ipc-data, clnt-notif-data, temp, lock.pid.
+# Сам каталог данных не пересоздаём: неизвестно, создаёт ли ibsrv недостающие подкаталоги при старте.
+function Clear-IbsrvDataState {
+    if (-not (Test-Path $IbsrvDataDir)) {
+        Write-Log "$IbsrvDataDir не существует — чистить нечего" "DarkGray"
+        return
+    }
+    foreach ($sub in @("session-data", "ipc-data", "clnt-notif-data", "temp")) {
+        $p = Join-Path $IbsrvDataDir $sub
+        if (Test-Path $p) { Remove-Item (Join-Path $p "*") -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    Remove-Item (Join-Path $IbsrvDataDir "lock.pid") -Force -ErrorAction SilentlyContinue
+    Write-Log "Служебное состояние тестового ibsrv очищено ($IbsrvDataDir)" "DarkGray"
+}
+
+# === 1. Проверка окружения ===
+foreach ($exe in @($IbcmdExe, $OneCExe)) {
+    if (-not (Test-Path $exe)) { throw "Не найден исполняемый файл: $exe (проверь V8_BIN)." }
+}
+$CredArgs = @("--user=$ConfUser")        # ibcmd против базы с пользователями требует --user
+if ($ConfPass) { $CredArgs += "--password=$ConfPass" }   # пустой пароль — ключ не передаём
+
+# === 2. Остановить тестовый ibsrv (ibcmd работает с 1CD напрямую) ===
+Stop-TestIbsrv
+
+# === 2а. -Clean: пересоздать пустую базу ===
+if ($Clean) {
+    Write-Log "-Clean: удаляю каталог базы $TestBaseDir"
+    Remove-Item -LiteralPath $TestBaseDir -Recurse -Force
+    Clear-IbsrvDataState
+    Write-Log "-Clean: создаю пустую базу (CREATEINFOBASE File=$TestBaseDir)"
+    & $OneCExe CREATEINFOBASE "File=$TestBaseDir;" | Out-Null
+    if (-not (Test-Path $DbFile)) { throw "CREATEINFOBASE не создал базу: $DbFile" }
+} elseif (-not (Test-Path $DbFile)) {
+    throw "База не найдена: $DbFile. Пересоздай её: scripts\build.ps1 -Clean"
+}
+
+# === 3. Ядро: импорт XML из config/ ===
+Invoke-Ibcmd -Label "import-core" -CmdArgs (@("config", "import") + $CredArgs + @("--db-path=$TestBaseDir", (Join-Path $RepoRoot "config")))
+
+# === 4. Расширения: собрать .cfe (если нужно) и загрузить из бинарника ===
+foreach ($dir in $Extensions.Keys) {
+    $name = $Extensions[$dir]
+    $cfe = Join-Path $BuildDir "$name.cfe"
+    if ($SkipCfe -and (Test-Path $cfe)) {
+        Write-Log "-SkipCfe: использую готовый $cfe" "DarkGray"
+    } else {
+        Build-Cfe -Dir $dir -Name $name
+    }
+    Invoke-Ibcmd -Label "load-$name" -CmdArgs (@("config", "load", "--extension=$name", "--force") + $CredArgs + @("--db-path=$TestBaseDir", $cfe))
+}
+
+# === 5. Применение к БД: ядро, затем расширения (самый долгий шаг) ===
+Invoke-Ibcmd -Label "apply-core" -CmdArgs (@("config", "apply", "--force") + $CredArgs + @("--db-path=$TestBaseDir"))
+foreach ($dir in $Extensions.Keys) {
+    $name = $Extensions[$dir]
+    Invoke-Ibcmd -Label "apply-$name" -CmdArgs (@("config", "apply", "--extension=$name", "--force") + $CredArgs + @("--db-path=$TestBaseDir"))
+}
+
+# === 6. Контроль результата ===
+$dbSize = (Get-Item $DbFile).Length
+if ($dbSize -le 100MB) {
+    throw ("Размер {0} после применения — {1} МБ (ожидалось больше 100 МБ у полной ERP). Сборка не удалась." -f $DbFile, [math]::Round($dbSize / 1MB, 1))
+}
+Write-Log ("Размер базы после применения: {0} МБ" -f [math]::Round($dbSize / 1MB, 1)) "Green"
+
+# === 7. Запустить тестовый ibsrv снова ===
+Start-TestIbsrv
+
 Write-Log "Сборка завершена: $Srvr\$RefName" "Green"
