@@ -219,6 +219,24 @@ foreach ($exe in @($IbcmdExe, $OneCExe)) {
 $CredArgs = @("--user=$ConfUser")        # ibcmd против базы с пользователями требует --user
 if ($ConfPass) { $CredArgs += "--password=$ConfPass" }   # пустой пароль — ключ не передаём
 
+# Защита от опасных действий: пакетные запуски epf (сидер, create-user) падают на
+# «Предупреждении безопасности», если ИБ не покрыта шаблоном DisableUnsafeActionProtection
+# в conf.cfg платформы (bin\conf\conf.cfg -> ConfLocation). Это машинный файл — здесь
+# только проверяем и подсказываем; править с элевацией (в Program Files).
+$confLocation = $null
+$binConf = Join-Path $V8Bin "conf\conf.cfg"
+if (Test-Path $binConf) {
+    foreach ($line in Get-Content $binConf) {
+        if ($line -match '^ConfLocation=(.+)$') { $confLocation = $Matches[1].Trim() }
+    }
+}
+$confFile = if ($confLocation) { Join-Path $confLocation "conf.cfg" } else { $binConf }
+$confText = if (Test-Path $confFile) { Get-Content $confFile -Raw } else { "" }
+if ("$confText" -notmatch "erp_test" -and "$confText" -notmatch 'DisableUnsafeActionProtection=\.\*') {
+    Write-Warning "В $confFile нет покрытия тестовой базы. Пакетные запуски epf будут падать на «Предупреждении безопасности»."
+    Write-Warning "Добавьте туда строку: DisableUnsafeActionProtection=.*erp_test.* (требуются права администратора)."
+}
+
 # === 2. Остановить тестовый ibsrv (ibcmd работает с 1CD напрямую) ===
 Stop-TestIbsrv
 
@@ -247,6 +265,19 @@ foreach ($dir in $Extensions.Keys) {
         Build-Cfe -Dir $dir -Name $name
     }
     Invoke-Ibcmd -Label "load-$name" -CmdArgs (@("config", "load", "--extension=$name", "--force") + $CredArgs + @("--db-path=$TestBaseDir", $cfe))
+    # Включить расширение и снять безопасный режим (перехваты форм в нём не работают).
+    # Реальное имя в базе берёт .cfe из своей Configuration.xml и может отличаться
+    # регистром от $name (например WE при загруженном we) — ищем без учёта регистра.
+    $extList = & $IbcmdExe (@("config", "extension", "list") + $CredArgs + @("--db-path=$TestBaseDir"))
+    $extName = $null
+    foreach ($line in $extList) {
+        if ("$line" -match '^name\s*:\s*"(.+)"$' -and $Matches[1] -ieq $name) {
+            $extName = $Matches[1]
+            break
+        }
+    }
+    if (-not $extName) { throw "После загрузки расширение '$name' не найдено в списке расширений базы." }
+    Invoke-Ibcmd -Label "extcfg-$extName" -CmdArgs (@("config", "extension", "update", "--name=$extName", "--active=yes", "--safe-mode=no", "--unsafe-action-protection=no") + $CredArgs + @("--db-path=$TestBaseDir"))
 }
 
 # === 5. Применение к БД: ядро, затем расширения (самый долгий шаг) ===
