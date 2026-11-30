@@ -1,0 +1,3 @@
+[submodule "vendor/1c-agent-skills"]
+	path = vendor/1c-agent-skills
+	url = https://github.com/gunitax/1c-agent-skills.git

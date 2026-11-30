@@ -15,3 +15,5 @@ seeds/*.epf
 # Родительская конфигурация ERP: 481 МБ бинарник, GitHub не примет (лимит 100 МБ). 
 # Полный состав объектов и так в XML; сам .cf живёт в рабочей базе erp_we. 
 config/Ext/ParentConfigurations/ 
+# Vendored skills come from the vendor/1c-agent-skills submodule; entries in .zcode/skills are NTFS junctions to it. Do not git-add them (git would duplicate their content). Local project skill 1c-pipeline stays tracked despite this ignore (already tracked). New local skills need "git add -f". 
+.zcode/skills/* 

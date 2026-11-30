@@ -38,3 +38,10 @@
 - Юнит/интеграционные — YAxUnit (скилл `testing-with-yaxunit`), конфиг прогона `tests/yaxunit.json`.
 - Приёмка по формам — Vanessa (скилл `testing-with-vanessa`), фичи в `features/`.
 - Отличать упавший тест от Red-шага: красный сценарий на ещё не реализованное поведение — норма TDD, ошибка — тест на готовое поведение.
+
+## Вендоренные скиллы (vendor/1c-agent-skills)
+
+- Скиллы в `.zcode/skills` (кроме локального `1c-pipeline`) — NTFS-junction-ссылки на git-submodule `vendor/1c-agent-skills` (форк https://github.com/gunitax/1c-agent-skills); сами каталоги ссылок в git не трекаются (см. `.gitignore`).
+- Файлы внутри submodule не править — правки уйдут при обновлении. Обновление: `git submodule update --remote`.
+- После `git clone` восстановить рабочее состояние: `git submodule update --init`, затем создать junction на каждый каталог `vendor/1c-agent-skills/skills/*` (`mklink /J`, цель — абсолютный путь).
+- Инструкция по подключению: `vendor/1c-agent-skills/docs/install.md`.
