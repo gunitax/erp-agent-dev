@@ -32,6 +32,11 @@ param(
 Assert-Env @("V8_BIN", "V8_CONF_USER")   # пароль может быть пустым
 $ErrorActionPreference = "Stop"
 
+# ibcmd пишет в stdout UTF-8 (проверено: байты UTF-8, отображаемые консолью cp866 как
+# «╨Ш╨╝...»); PS 5.1 декодирует вывод нативных команд по [Console]::OutputEncoding —
+# дефолт (OEM/cp866) ломает кириллицу при разборе имён расширений.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
 # === Зеркало scripts\ibsrv-test.bat ===
 $TestBaseDir  = "Q:\projects\vvp\temp_bases\erp_test"        # каталог файла базы 1Cv8.1CD
 $IbsrvDataDir = "Q:\projects\vvp\temp_bases\ibsrv-data-test" # каталог данных тестового ibsrv
@@ -59,34 +64,17 @@ function Test-Port {
     }
 }
 
-# Остановить ТЕСТОВЫЙ ibsrv. PID берём из lock.pid каталога данных — ibsrv сам его пишет
-# и защищает им каталог. Убивать по образу ibsrv.exe НЕЛЬЗЯ: рабочий erp_we обслуживает
-# другой экземпляр ibsrv с тем же именем образа.
+# Остановить ТЕСТОВЫЙ ibsrv. Ищем процесс по командной строке (каталог данных тестового
+# экземпляра) — lock.pid ibsrv держит монопольно и прочитать его нельзя, а убивать по
+# образу ibsrv.exe НЕЛЬЗЯ: рабочий erp_we обслуживает другой экземпляр того же образа.
 function Stop-TestIbsrv {
-    $lockFile = Join-Path $IbsrvDataDir "lock.pid"
-    if (Test-Path $lockFile) {
-        # ibsrv держит lock.pid открытым эксклюзивно — читаем с общим доступом
-        $fs = [System.IO.File]::Open($lockFile, 'Open', 'Read', 'ReadWrite')
-        try {
-            $reader = New-Object System.IO.StreamReader($fs)
-            $raw = $reader.ReadToEnd()
-        } finally {
-            if ($reader) { $reader.Dispose() } else { $fs.Dispose() }
-        }
-        $m = [regex]::Match("$raw", "\d+")
-        if (-not $m.Success) { throw "Не удалось прочитать PID из $lockFile (содержимое: '$raw')." }
-        $procId = [int]$m.Value
-        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-        if (-not $proc) {
-            Write-Log "Процесс PID $procId (lock.pid) уже не выполняется" "DarkGray"
-        } elseif ($proc.ProcessName -ne "ibsrv") {
-            throw "PID $procId из lock.pid — это процесс '$($proc.ProcessName)', а не ibsrv. Остановка отменена."
-        } else {
-            Write-Log "Останавливаю тестовый ibsrv (PID $procId)"
-            Stop-Process -Id $procId -Force
-        }
+    $proc = Get-CimInstance Win32_Process -Filter "name='ibsrv.exe'" |
+        Where-Object { $_.CommandLine -like "*$IbsrvDataDir*" }
+    if ($proc) {
+        Write-Log "Останавливаю тестовый ibsrv (PID $($proc.ProcessId))"
+        Stop-Process -Id $proc.ProcessId -Force
     } else {
-        Write-Log "$lockFile не найден — тестовый ibsrv считается не запущенным" "DarkGray"
+        Write-Log "Тестовый ibsrv не запущен (нет процесса ibsrv.exe c $IbsrvDataDir)" "DarkGray"
     }
     # Дождаться освобождения порта (до 30 сек)
     $deadline = (Get-Date).AddSeconds(30)
@@ -129,26 +117,42 @@ function Start-TestIbsrv {
 
 # Прогон ibcmd. Успех = код возврата 0 и отсутствие [ERROR] в выводе (маркер ASCII,
 # декодируется при любой кодовой странице; сам вывод сохраняется в артефакты как есть).
+# Возвращает текст вывода (для разбора списков расширений).
+# Аутентификация адаптивная: на базе без пользователей --user приводит к запросу пароля
+# и провалу, на базе с пользователями без --user — к циклу «Имя пользователя». Поэтому
+# первый прогон идёт без --user; если ibcmd просит аутентификацию — повтор с ней.
 function Invoke-Ibcmd {
     param(
         [Parameter(Mandatory)][string]$Label,
         [Parameter(Mandatory)][string[]]$CmdArgs
     )
     $log = Join-Path $ArtifactsDir ("ibcmd-{0}-{1}.log" -f $Label, (Get-Date -Format "yyyyMMdd-HHmmss"))
-    $display = ($CmdArgs | ForEach-Object { $_ -replace "--password=.*", "--password=***" }) -join " "
-    Write-Log "ibcmd $display"
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"   # stderr через 2>&1 в PS 5.1 при Stop роняет скрипт
-    try { $out = & $IbcmdExe @CmdArgs 2>&1 }
-    finally { $ErrorActionPreference = $prev }
-    $code = $LASTEXITCODE
-    $text = ($out | ForEach-Object {
-        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
-    }) -join "`r`n"
+    try {
+        Write-Log "ibcmd $($CmdArgs -join ' ')"
+        $out = & $IbcmdExe @CmdArgs 2>&1
+        $code = $LASTEXITCODE
+        $text = ($out | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+        }) -join "`r`n"
+        if ($code -ne 0 -and $text -match "аутентификаци") {
+            Write-Log "База требует аутентификацию — повтор с --user/--password" "DarkGray"
+            $withAuth = @($CmdArgs[0], $CmdArgs[1]) + $CredArgs + @($CmdArgs | Select-Object -Skip 2)
+            $display = ($withAuth | ForEach-Object { $_ -replace "--password=.*", "--password=***" }) -join " "
+            Write-Log "ibcmd $display"
+            $out = & $IbcmdExe @withAuth 2>&1
+            $code = $LASTEXITCODE
+            $text = ($out | ForEach-Object {
+                if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+            }) -join "`r`n"
+        }
+    } finally { $ErrorActionPreference = $prev }
     Set-Content -Path $log -Value $text -Encoding UTF8
     if ($code -ne 0) { throw "ibcmd ($Label) завершился с кодом $code (лог: $log)" }
     if ($text -match "\[ERROR\]") { throw "ibcmd ($Label) сообщил [ERROR] (лог: $log)" }
     Write-Log "Готово (код 0, лог: $log)" "DarkGray"
+    return $text
 }
 
 # Пакетный конфигуратор против ЛОКАЛЬНОЙ файловой базы (сборка .cfe).
@@ -252,8 +256,8 @@ if ($Clean) {
     throw "База не найдена: $DbFile. Пересоздай её: scripts\build.ps1 -Clean"
 }
 
-# === 3. Ядро: импорт XML из config/ ===
-Invoke-Ibcmd -Label "import-core" -CmdArgs (@("config", "import") + $CredArgs + @("--db-path=$TestBaseDir", (Join-Path $RepoRoot "config")))
+# === 3. Ядро: импорт XML из config/ (аутентификация — адаптивно внутри Invoke-Ibcmd) ===
+Invoke-Ibcmd -Label "import-core" -CmdArgs @("config", "import", "--db-path=$TestBaseDir", (Join-Path $RepoRoot "config"))
 
 # === 4. Расширения: собрать .cfe (если нужно) и загрузить из бинарника ===
 foreach ($dir in $Extensions.Keys) {
@@ -264,27 +268,27 @@ foreach ($dir in $Extensions.Keys) {
     } else {
         Build-Cfe -Dir $dir -Name $name
     }
-    Invoke-Ibcmd -Label "load-$name" -CmdArgs (@("config", "load", "--extension=$name", "--force") + $CredArgs + @("--db-path=$TestBaseDir", $cfe))
+    Invoke-Ibcmd -Label "load-$name" -CmdArgs @("config", "load", "--extension=$name", "--force", "--db-path=$TestBaseDir", $cfe)
     # Включить расширение и снять безопасный режим (перехваты форм в нём не работают).
     # Реальное имя в базе берёт .cfe из своей Configuration.xml и может отличаться
     # регистром от $name (например WE при загруженном we) — ищем без учёта регистра.
-    $extList = & $IbcmdExe (@("config", "extension", "list") + $CredArgs + @("--db-path=$TestBaseDir"))
+    $extList = Invoke-Ibcmd -Label "extlist-$name" -CmdArgs @("config", "extension", "list", "--db-path=$TestBaseDir")
     $extName = $null
-    foreach ($line in $extList) {
+    foreach ($line in ($extList -split "`r`n")) {
         if ("$line" -match '^name\s*:\s*"(.+)"$' -and $Matches[1] -ieq $name) {
             $extName = $Matches[1]
             break
         }
     }
     if (-not $extName) { throw "После загрузки расширение '$name' не найдено в списке расширений базы." }
-    Invoke-Ibcmd -Label "extcfg-$extName" -CmdArgs (@("config", "extension", "update", "--name=$extName", "--active=yes", "--safe-mode=no", "--unsafe-action-protection=no") + $CredArgs + @("--db-path=$TestBaseDir"))
+    Invoke-Ibcmd -Label "extcfg-$extName" -CmdArgs @("config", "extension", "update", "--name=$extName", "--active=yes", "--safe-mode=no", "--unsafe-action-protection=no", "--db-path=$TestBaseDir")
 }
 
 # === 5. Применение к БД: ядро, затем расширения (самый долгий шаг) ===
-Invoke-Ibcmd -Label "apply-core" -CmdArgs (@("config", "apply", "--force") + $CredArgs + @("--db-path=$TestBaseDir"))
+Invoke-Ibcmd -Label "apply-core" -CmdArgs @("config", "apply", "--force", "--db-path=$TestBaseDir")
 foreach ($dir in $Extensions.Keys) {
     $name = $Extensions[$dir]
-    Invoke-Ibcmd -Label "apply-$name" -CmdArgs (@("config", "apply", "--extension=$name", "--force") + $CredArgs + @("--db-path=$TestBaseDir"))
+    Invoke-Ibcmd -Label "apply-$name" -CmdArgs @("config", "apply", "--extension=$name", "--force", "--db-path=$TestBaseDir")
 }
 
 # === 6. Контроль результата ===

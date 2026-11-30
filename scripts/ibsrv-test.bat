@@ -12,6 +12,8 @@ rem ============================================================
   --name=erp_test ^
   --db-path="Q:\projects\vvp\temp_bases\erp_test" ^
   --port=1645 ^
+  --address=any ^
   --direct-regport=1551 ^
   --direct-range=1660:1691 ^
-  --monitor-port=1655
+  --monitor-port=1655 ^
+  --schedule-jobs=deny
