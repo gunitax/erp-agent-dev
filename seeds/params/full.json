@@ -1,6 +1,7 @@
 {
   "profile": "full",
   "postDocuments": true,
+  "seriesStatuses": [1, 2, 3, 4, 9, 10, 13, 14],
   "counts": {
     "organizations": 2,
     "warehouses": 3,
@@ -10,7 +11,13 @@
     "priceTypes": 2,
     "purchaseReceipts": 10,
     "salesOrders": 15,
-    "salesInvoices": 10
+    "salesInvoices": 10,
+    "docsPerStatus": 5,
+    "seriesWarehouses": 1,
+    "addressWarehouses": 1,
+    "cellsPerWarehouse": 6,
+    "seriesItemsPerType": 3,
+    "seriesPerItemType": 3
   },
   "period": { "from": "2026-09-01", "to": "2026-11-29" }
 }

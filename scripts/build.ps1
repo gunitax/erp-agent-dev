@@ -25,7 +25,10 @@
 # ВАЖНО: пути и порт ниже — зеркало scripts\ibsrv-test.bat; менять синхронно.
 param(
     [switch]$Clean,
-    [switch]$SkipCfe
+    [switch]$SkipCfe,
+    [switch]$NoExtensions   # ядро без расширений: первичная инициализация ERP должна
+                            # пройти ДО подключения WE (его МодульСеанса требует
+                            # ТекущийПользователь и не даёт БСП завершить инициализацию)
 )
 
 . (Join-Path $PSScriptRoot "params.ps1")
@@ -69,7 +72,7 @@ function Test-Port {
 # образу ibsrv.exe НЕЛЬЗЯ: рабочий erp_we обслуживает другой экземпляр того же образа.
 function Stop-TestIbsrv {
     $proc = Get-CimInstance Win32_Process -Filter "name='ibsrv.exe'" |
-        Where-Object { $_.CommandLine -like "*$IbsrvDataDir*" }
+        Where-Object { $_.CommandLine -like "*$IbsrvDataDir*" -or $_.CommandLine -like "*$TestBaseDir*" }
     if ($proc) {
         Write-Log "Останавливаю тестовый ibsrv (PID $($proc.ProcessId))"
         Stop-Process -Id $proc.ProcessId -Force
@@ -247,7 +250,10 @@ Stop-TestIbsrv
 # === 2а. -Clean: пересоздать пустую базу ===
 if ($Clean) {
     Write-Log "-Clean: удаляю каталог базы $TestBaseDir"
-    Remove-Item -LiteralPath $TestBaseDir -Recurse -Force
+    Remove-Item -LiteralPath $TestBaseDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $TestBaseDir) {
+        throw "Не удалось удалить каталог базы $TestBaseDir — его держит какой-то процесс (закройте клиенты/серверы этой базы)."
+    }
     Clear-IbsrvDataState
     Write-Log "-Clean: создаю пустую базу (CREATEINFOBASE File=$TestBaseDir)"
     & $OneCExe CREATEINFOBASE "File=$TestBaseDir;" | Out-Null
@@ -260,6 +266,11 @@ if ($Clean) {
 Invoke-Ibcmd -Label "import-core" -CmdArgs @("config", "import", "--db-path=$TestBaseDir", (Join-Path $RepoRoot "config"))
 
 # === 4. Расширения: собрать .cfe (если нужно) и загрузить из бинарника ===
+# -NoExtensions пропускает блок: WE требует ТекущийПользователь на старте сеанса
+# и не даёт завершиться первичной инициализации чистой базы (см. AGENTS.md).
+if ($NoExtensions) {
+    Write-Log "-NoExtensions: расширения не подключаю (первичная инициализация должна пройти на чистом ядре)"
+} else {
 foreach ($dir in $Extensions.Keys) {
     $name = $Extensions[$dir]
     $cfe = Join-Path $BuildDir "$name.cfe"
@@ -282,16 +293,25 @@ foreach ($dir in $Extensions.Keys) {
     }
     if (-not $extName) { throw "После загрузки расширение '$name' не найдено в списке расширений базы." }
     Invoke-Ibcmd -Label "extcfg-$extName" -CmdArgs @("config", "extension", "update", "--name=$extName", "--active=yes", "--safe-mode=no", "--unsafe-action-protection=no", "--db-path=$TestBaseDir")
+    }
 }
 
 # === 5. Применение к БД: ядро, затем расширения (самый долгий шаг) ===
 Invoke-Ibcmd -Label "apply-core" -CmdArgs @("config", "apply", "--force", "--db-path=$TestBaseDir")
-foreach ($dir in $Extensions.Keys) {
-    $name = $Extensions[$dir]
-    Invoke-Ibcmd -Label "apply-$name" -CmdArgs @("config", "apply", "--extension=$name", "--force", "--db-path=$TestBaseDir")
+if (-not $NoExtensions) {
+    foreach ($dir in $Extensions.Keys) {
+        $name = $Extensions[$dir]
+        Invoke-Ibcmd -Label "apply-$name" -CmdArgs @("config", "apply", "--extension=$name", "--force", "--db-path=$TestBaseDir")
+    }
 }
 
-# === 6. Контроль результата ===
+# === 6. Пользователь ИБ НЕ создаётся здесь (порядок!): до завершения первичной
+#        инициализации ERP (первый сеанс) БСП не может назначить роли — пользователь
+#        выйдет без прав и заблокирует все сеансы («не осталось бы ни одного
+#        пользователя с административными правами»). Пользователь создаётся в
+#        seed.ps1 ПОСЛЕ успешного сида (инициализация уже завершена).
+
+# === 7. Контроль результата ===
 $dbSize = (Get-Item $DbFile).Length
 if ($dbSize -le 100MB) {
     throw ("Размер {0} после применения — {1} МБ (ожидалось больше 100 МБ у полной ERP). Сборка не удалась." -f $DbFile, [math]::Round($dbSize / 1MB, 1))
