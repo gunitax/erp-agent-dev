@@ -7,7 +7,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot "params.ps1")
-Assert-Env @("V8_BIN", "V8_CONF_USER", "V8_CONF_PASS")
+Assert-Env @("V8_BIN", "V8_CONF_USER")   # пароль может быть пустым
 
 if ($Clean) {
     # Пересоздание ИБ на автономном сервере (8.3.22+):
@@ -18,16 +18,16 @@ if ($Clean) {
     return
 }
 
-# 1. Ядро
+# 1. Ядро. Путь БЕЗ зашитых кавычек: PS 5.1 передаёт их 1cv8 буквально.
 Invoke-Designer -Base test @(
-    "/LoadConfigFromFiles", "`"$RepoRoot\config`""
+    "/LoadConfigFromFiles", "$RepoRoot\config"
 )
 
 # 2. Расширения
 foreach ($dir in $Extensions.Keys) {
     Invoke-Designer -Base test @(
-        "/LoadConfigFromFiles", "`"$(Join-Path $RepoRoot "ext\$dir")`"",
-        "-Extension", "`"$($Extensions[$dir])`""
+        "/LoadConfigFromFiles", (Join-Path $RepoRoot "ext\$dir"),
+        "-Extension", $Extensions[$dir]
     )
 }
 

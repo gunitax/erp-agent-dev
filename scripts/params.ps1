@@ -23,9 +23,9 @@ if (Test-Path $envFile) {
 # Каталог bin платформы 8.3.27
 $script:V8Bin = if ($env:V8_BIN) { $env:V8_BIN } else { "C:\Program Files\1cv8\8.3.27.xxxx\bin" }
 
-# Тестовая ИБ: серверная на автономном сервере
-# TODO(проверить на вашей установке ibsrv): адрес и имя базы
-$script:Srvr    = "localhost:1541"
+# Тестовая ИБ: серверная на СВОЁМ автономном сервере (см. scripts\ibsrv-test.bat).
+# 1541 занят рабочей erp_we — тестовому ibsrv отдали кластер 1551 (диапазон 1660:1691).
+$script:Srvr    = "localhost:1551"
 $script:RefName = "erp_test"
 
 # Рабочая база — источник дампа (только для dump.ps1!)
