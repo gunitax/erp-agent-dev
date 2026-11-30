@@ -1,4 +1,4 @@
-# Сборка сидера: исходники (seeds\src\Seeder, формат выгрузки внешней обработки)
+﻿# Сборка сидера: исходники (seeds\src\Seeder, формат выгрузки внешней обработки)
 # -> seeds\seeder.epf. Использует vanessa-runner (OneScript).
 # Обратная операция: vrunner decompileepf <epf> --ibconnection ... --out seeds\src\Seeder
 # Использование: scripts\compile-seeder.ps1 [-IBConnection "/F<база>"]

@@ -1,18 +1,18 @@
-# Прогон проверок на тестовой базе: syntax-check / Vanessa-фичи / YAxUnit.
+﻿# Прогон проверок на тестовой базе: syntax-check / Vanessa-фичи / YAxUnit.
 # Использование: scripts\test.ps1 -Kind syntax|vanessa|yaxunit|all
 param(
     [ValidateSet("syntax", "vanessa", "yaxunit", "all")][string]$Kind = "all"
 )
 
 . (Join-Path $PSScriptRoot "params.ps1")
-Assert-Env @("V8_BIN", "V8_ENT_USER", "V8_ENT_PASS")
+Assert-Env @("V8_BIN", "V8_ENT_USER")   # пароль может быть пустым
 
 $vrunner = if ($env:V8_VRUNNER) { $env:V8_VRUNNER } else { "vrunner" }
 if (-not (Get-Command $vrunner -ErrorAction SilentlyContinue)) {
     throw "vrunner не найден. Установите OneScript и vanessa-runner: opm install vanessa-runner"
 }
 
-New-Item (Join-Path $RepoRoot "artifacts") -Force | Out-Null
+New-Item (Join-Path $RepoRoot "artifacts") -ItemType Directory -Force | Out-Null
 $ib = "/S$Srvr\$RefName"
 
 $failed = $false

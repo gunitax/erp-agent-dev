@@ -1,5 +1,24 @@
-# === Общие параметры пайплайна. Единственное место настроек машины ===
+﻿# === Общие параметры пайплайна. Единственное место настроек машины ===
 # Секреты и адреса — через переменные окружения (не коммитить!).
+
+# Локальный .env (в корне репо, не коммитится): строки KEY=VALUE, # — комментарий.
+# Значения в кавычки не брать. Переменные, уже заданные в окружении, не перекрываем.
+# Загружается ДО чтения $env: ниже.
+$script:RepoRoot = Split-Path -Parent $PSScriptRoot
+$envFile = Join-Path $RepoRoot ".env"
+if (Test-Path $envFile) {
+    foreach ($line in Get-Content $envFile -Encoding UTF8) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith("#")) { continue }
+        $i = $t.IndexOf("=")
+        if ($i -lt 1) { continue }
+        $k = $t.Substring(0, $i).Trim()
+        $v = $t.Substring($i + 1).Trim()
+        if (-not [Environment]::GetEnvironmentVariable($k)) {
+            [Environment]::SetEnvironmentVariable($k, $v)
+        }
+    }
+}
 
 # Каталог bin платформы 8.3.27
 $script:V8Bin = if ($env:V8_BIN) { $env:V8_BIN } else { "C:\Program Files\1cv8\8.3.27.xxxx\bin" }
@@ -27,7 +46,6 @@ $script:Extensions = [ordered]@{
 # Новые расширения добавлять сюда (и создать каталог ext/<dir>).
 
 $script:DumpFormat = "Hierarchical"     # иерархическая выгрузка (удобно для diff и bsl-context)
-$script:RepoRoot   = Split-Path -Parent $PSScriptRoot
 
 function Write-Log {
     param([string]$m, [string]$Color = "Gray")
@@ -61,16 +79,21 @@ function Invoke-Designer {
         [Parameter(Mandatory)][string[]]$Batch
     )
     $logDir = Join-Path $RepoRoot "artifacts"
-    New-Item $logDir -Force | Out-Null
+    New-Item $logDir -ItemType Directory -Force | Out-Null
     $log = Join-Path $logDir "designer-$(Get-Date -Format yyyyMMdd-HHmmss).log"
 
-    $argsList = @("DESIGNER") + (Get-BaseArgs $Base) +
-        @("/N", $ConfUser, "/P", $ConfPass, "/Out", $log) + $Batch
+    # Пароль может быть пустым — тогда /P не передаём вовсе
+    $creds = @("/N", $ConfUser)
+    if ($ConfPass) { $creds += @("/P", $ConfPass) }
+
+    $argsList = @("DESIGNER") + (Get-BaseArgs $Base) + $creds + @("/Out", $log) + $Batch
 
     Write-Log "DESIGNER $($Batch -join ' ') [база: $Base]"
     & (Join-Path $V8Bin "1cv8.exe") @argsList | Out-Null
 
     $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+    # /Out может быть пустым даже при успехе; при провале проверка эффекта —
+    # на вызывающей стороне (см. dump.ps1). Здесь ловим только слова об ошибке.
     if ($text -match "(?i)ошибка|error") {
         Write-Host $text -ForegroundColor Red
         throw "Конфигуратор сообщил об ошибке (лог: $log)"
