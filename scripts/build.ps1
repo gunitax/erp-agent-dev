@@ -65,7 +65,14 @@ function Test-Port {
 function Stop-TestIbsrv {
     $lockFile = Join-Path $IbsrvDataDir "lock.pid"
     if (Test-Path $lockFile) {
-        $raw = Get-Content $lockFile -Raw -ErrorAction SilentlyContinue
+        # ibsrv держит lock.pid открытым эксклюзивно — читаем с общим доступом
+        $fs = [System.IO.File]::Open($lockFile, 'Open', 'Read', 'ReadWrite')
+        try {
+            $reader = New-Object System.IO.StreamReader($fs)
+            $raw = $reader.ReadToEnd()
+        } finally {
+            if ($reader) { $reader.Dispose() } else { $fs.Dispose() }
+        }
         $m = [regex]::Match("$raw", "\d+")
         if (-not $m.Success) { throw "Не удалось прочитать PID из $lockFile (содержимое: '$raw')." }
         $procId = [int]$m.Value
