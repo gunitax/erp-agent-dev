@@ -1,4 +1,4 @@
-# Артефакты пайплайна
+﻿# Артефакты пайплайна
 artifacts/
 build/
 *.log
@@ -12,13 +12,13 @@ seeds/*.epf
 
 # Локальные секреты
 .env
-# ����⥫�᪠� ���䨣���� ERP: 481 �� ����୨�, GitHub �� �ਬ�� (����� 100 ��). 
-# ����� ��⠢ ��ꥪ⮢ � ⠪ � XML; ᠬ .cf ����� � ࠡ�祩 ���� erp_we. 
+# ����⥫�᪠� ���䨣���� ERP: 481 �� ����୨�, GitHub �� �ਬ�� (����� 100 ��). 
+# ����� ��⠢ ��ꥪ⮢ � ⠪ � XML; ᠬ .cf ����� � ࠡ�祩 ���� erp_we. 
 config/Ext/ParentConfigurations/ 
 # Vendored skills come from the vendor/1c-agent-skills submodule; entries in .zcode/skills are NTFS junctions to it. Do not git-add them (git would duplicate their content). Local project skill 1c-pipeline stays tracked despite this ignore (already tracked). New local skills need "git add -f". 
 .zcode/skills/* 
 
 # Ядро (config/) и расширения (ext/) — локальные выгрузки из рабочей базы (scripts\dump.ps1),
 # в репо не входят: репо — каркас, дамп каждый разработчик делает у себя сам.
-config/
-ext/
+/config/
+/ext/
