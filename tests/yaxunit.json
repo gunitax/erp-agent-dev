@@ -1,11 +1,6 @@
 {
-  "//": "ЗАГОТОВКА. Имена ключей сверить с документацией YAxUnit (скилл testing-with-yaxunit).",
   "filter": {
-    "modules": []
-  },
-  "report": {
-    "format": "jUnit",
-    "path": "../artifacts/yaxunit-junit.xml"
+    "extensions": ["tests"]
   },
   "closeAfterTests": true
 }
