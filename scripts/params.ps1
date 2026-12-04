@@ -47,6 +47,26 @@ $script:Extensions = [ordered]@{
 
 $script:DumpFormat = "Hierarchical"     # иерархическая выгрузка (удобно для diff и bsl-context)
 
+# === Проверки ===
+# Движок YAxUnit: официальный релиз bia-technologies/yaxunit (файл в vendor\yaxunit — в репозитории,
+# но вне исходников конфигурации; не выгружать в XML и не править). Версия и sha256 — в AGENTS.md.
+$script:YaxunitCfe    = Join-Path $script:RepoRoot "vendor\yaxunit\YAxUnit-25.12.cfe"
+$script:YaxunitSha256 = "805A2277C997A3C24BE0B0D080696479E91E4A15ED7E27AAF3991A7346522D70"
+$script:YaxunitName   = "YAXUNIT"        # имя расширения движка в базе — как в самом .cfe
+# Расширение тестов: отдельное от продуктовых, исходники tests\src (формат выгрузки Конфигуратора).
+# build.ps1 загружает его в тестовую базу прямо из файлов.
+$script:TestsExtName  = "tests"
+$script:TestsExtSrc   = Join-Path $script:RepoRoot "tests\src"
+
+# Vanessa Automation (скилл testing-with-vanessa): обработка из релизов Pr-Mex/vanessa-automation
+# (путь можно задать в V8_VANESSA_EPF), пустая база-менеджер пакетного прогона и профиль клиента
+# тестирования — на его имя ссылаются сценарии в features\.
+$script:VanessaEpf         = if ($env:V8_VANESSA_EPF) { $env:V8_VANESSA_EPF } else { "C:\vanessa\vanessa-automation-single.epf" }
+$script:VanessaManagerBase = "Q:\projects\vvp\temp_bases\va-manager"   # пустая файловая база, создаётся при первом прогоне
+$script:VanessaProfile     = "erp_test"
+$script:VanessaPort        = 48050           # 48000-48049 занимает стек MCP рабочей базы
+$script:VanessaPortRange   = "48050-48099"
+
 function Write-Log {
     param([string]$m, [string]$Color = "Gray")
     Write-Host "[$(Get-Date -Format HH:mm:ss)] $m" -ForegroundColor $Color
