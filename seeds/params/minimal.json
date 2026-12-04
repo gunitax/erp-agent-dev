@@ -1,6 +1,7 @@
 {
   "profile": "minimal",
   "postDocuments": false,
+  "weSettings": { "ИспользованиеДоработкиЗакрытияПлановыхДолгов": true },
   "counts": {
     "organizations": 2,
     "warehouses": 3,

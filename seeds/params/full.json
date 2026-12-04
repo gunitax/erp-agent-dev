@@ -2,6 +2,7 @@
   "profile": "full",
   "postDocuments": true,
   "seriesStatuses": [1, 2, 3, 4, 9, 10, 13, 14],
+  "weSettings": { "ИспользованиеДоработкиЗакрытияПлановыхДолгов": true },
   "counts": {
     "organizations": 2,
     "warehouses": 3,

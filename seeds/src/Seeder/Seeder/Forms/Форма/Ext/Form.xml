@@ -1,5 +1,11 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <Form xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:app="http://v8.1c.ru/8.2/managed-application/core" xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config" xmlns:dcscor="http://v8.1c.ru/8.1/data-composition-system/core" xmlns:dcsset="http://v8.1c.ru/8.1/data-composition-system/settings" xmlns:ent="http://v8.1c.ru/8.1/data/enterprise" xmlns:lf="http://v8.1c.ru/8.2/managed-application/logform" xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:v8ui="http://v8.1c.ru/8.1/data/ui" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="2.4">
+	<Title>
+		<v8:item>
+			<v8:lang>ru</v8:lang>
+			<v8:content>Seeder — сборка тестовых данных</v8:content>
+		</v8:item>
+	</Title>
 	<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>
 	<Events>
 		<Event name="OnOpen">ПриОткрытии</Event>
@@ -11,5 +17,82 @@
 			</Type>
 			<MainAttribute>true</MainAttribute>
 		</Attribute>
+		<Attribute name="ПрогрессТекст" id="2">
+			<Type>
+				<v8:Type>v8:String</v8:Type>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
+		<Attribute name="КонтекстСида" id="3">
+			<Type>
+				<v8:Type>v8:String</v8:Type>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
+		<Attribute name="СтадииСида" id="4">
+			<Type>
+				<v8:Type>v8:String</v8:Type>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
+		<Attribute name="ТекущаяСтадия" id="5">
+			<Type>
+				<v8:Type>xs:decimal</v8:Type>
+				<v8:NumberQualifiers>
+					<v8:Digits>3</v8:Digits>
+					<v8:FractionDigits>0</v8:FractionDigits>
+					<v8:AllowedSign>Nonnegative</v8:AllowedSign>
+				</v8:NumberQualifiers>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
+		<Attribute name="ПрогрессЧисло" id="6">
+			<Type>
+				<v8:Type>xs:decimal</v8:Type>
+				<v8:NumberQualifiers>
+					<v8:Digits>3</v8:Digits>
+					<v8:FractionDigits>0</v8:FractionDigits>
+					<v8:AllowedSign>Nonnegative</v8:AllowedSign>
+				</v8:NumberQualifiers>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
+		<Attribute name="ЛогСида" id="7">
+			<Type>
+				<v8:Type>v8:String</v8:Type>
+			</Type>
+			<MainAttribute>false</MainAttribute>
+		</Attribute>
 	</Attributes>
+	<Elements>
+		<FormDecoration name="ДекорацияОжидание" id="4">
+			<Title>
+				<v8:item>
+					<v8:lang>ru</v8:lang>
+					<v8:content>Сид идёт стадиями: статус, индикатор и лог — ниже. Длительные шаги отмечаются в seeds\params\seed-progress.log. Запускайте сид через scripts\seed.ps1: он предварительно прогревает базу (обновление ИБ), иначе стадия «подготовка базы» сообщит об этом.</v8:content>
+				</v8:item>
+			</Title>
+			<HorizontalStretch>true</HorizontalStretch>
+		</FormDecoration>
+		<FormField name="ПрогрессТекстПоле" id="1">
+			<DataPath>ПрогрессТекст</DataPath>
+			<ReadOnly>true</ReadOnly>
+			<TitleLocation>None</TitleLocation>
+			<HorizontalStretch>true</HorizontalStretch>
+		</FormField>
+		<ProgressBarField name="ПрогрессИндикатор" id="2">
+			<DataPath>ПрогрессЧисло</DataPath>
+			<TitleLocation>None</TitleLocation>
+			<ShowPercentage>true</ShowPercentage>
+			<HorizontalStretch>true</HorizontalStretch>
+		</ProgressBarField>
+		<FormField name="ЛогСидаПоле" id="3">
+			<DataPath>ЛогСида</DataPath>
+			<ReadOnly>true</ReadOnly>
+			<MultiLine>true</MultiLine>
+			<TitleLocation>None</TitleLocation>
+			<Height>8</Height>
+			<HorizontalStretch>true</HorizontalStretch>
+		</FormField>
+	</Elements>
 </Form>
